@@ -1,0 +1,858 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>产业园招商CRM</title>
+  <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    [v-cloak] { display: none; }
+    .stage-badge { @apply text-xs font-semibold px-2 py-0.5 rounded-full; }
+    .card-hover { @apply transition-all duration-200 hover:shadow-md hover:-translate-y-0.5; }
+    .nav-active { @apply bg-blue-700 text-white; }
+    .nav-item  { @apply flex items-center gap-2 px-3 py-2 rounded-lg text-sm cursor-pointer transition-colors; }
+    .input-base { @apply w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400; }
+    .btn-primary { @apply bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium px-4 py-2 rounded-lg transition-colors; }
+    .btn-ghost  { @apply text-gray-500 hover:text-gray-700 text-sm px-3 py-1.5 rounded-lg hover:bg-gray-100 transition-colors; }
+    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar-track { background: #f1f5f9; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+  </style>
+</head>
+<body class="bg-gray-50 text-gray-800 font-sans" v-cloak>
+<div id="app" class="flex h-screen overflow-hidden">
+
+  <!-- ===== 左侧导航 ===== -->
+  <aside class="w-56 bg-blue-900 text-blue-100 flex flex-col shrink-0">
+    <div class="px-4 py-5 border-b border-blue-800">
+      <div class="text-lg font-bold text-white">🏢 园区招商CRM</div>
+      <div class="text-xs text-blue-300 mt-0.5">个人版 · 本地存储</div>
+    </div>
+    <nav class="flex-1 p-2 space-y-0.5 overflow-y-auto">
+      <div v-for="item in navItems" :key="item.key"
+           @click="currentPage = item.key"
+           class="nav-item"
+           :class="currentPage === item.key ? 'nav-active' : 'hover:bg-blue-800 text-blue-200'">
+        <span>{{ item.icon }}</span>
+        <span>{{ item.label }}</span>
+      </div>
+    </nav>
+    <div class="p-3 border-t border-blue-800 text-xs text-blue-400 text-center">
+      数据存储于本地浏览器
+    </div>
+  </aside>
+
+  <!-- ===== 主内容区 ===== -->
+  <main class="flex-1 overflow-y-auto">
+
+    <!-- 顶部栏 -->
+    <header class="bg-white border-b border-gray-200 px-6 py-3 flex items-center justify-between sticky top-0 z-10">
+      <h1 class="text-base font-semibold text-gray-700">{{ navItems.find(n=>n.key===currentPage)?.label }}</h1>
+      <div class="flex items-center gap-3">
+        <span class="text-xs text-gray-400">{{ today }}</span>
+        <button v-if="currentPage === 'customers'" @click="openModal('customer')" class="btn-primary">+ 新增客户</button>
+        <button v-if="currentPage === 'followups'" @click="openModal('followup')" class="btn-primary">+ 记录跟进</button>
+        <button v-if="currentPage === 'resources'" @click="openModal('resource')" class="btn-primary">+ 新增房源</button>
+        <button v-if="currentPage === 'tasks'" @click="openModal('task')" class="btn-primary">+ 新建任务</button>
+      </div>
+    </header>
+
+    <!-- ===== 仪表盘 ===== -->
+    <div v-if="currentPage === 'dashboard'" class="p-6 space-y-6">
+      <!-- 统计卡片 -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div v-for="stat in dashboardStats" :key="stat.label"
+             class="bg-white rounded-xl p-4 shadow-sm border border-gray-100 card-hover">
+          <div class="text-2xl font-bold" :class="stat.color">{{ stat.value }}</div>
+          <div class="text-xs text-gray-500 mt-1">{{ stat.label }}</div>
+          <div class="text-xs mt-2 font-medium" :class="stat.color">{{ stat.sub }}</div>
+        </div>
+      </div>
+
+      <!-- 招商漏斗 + 近期跟进 -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <!-- 招商漏斗 -->
+        <div class="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
+          <h3 class="text-sm font-semibold text-gray-700 mb-4">招商漏斗</h3>
+          <div class="space-y-2">
+            <div v-for="stage in stageList" :key="stage.key" class="flex items-center gap-3">
+              <div class="text-xs text-gray-500 w-20 text-right">{{ stage.label }}</div>
+              <div class="flex-1 bg-gray-100 rounded-full h-5 overflow-hidden">
+                <div class="h-full rounded-full flex items-center justify-end pr-2 transition-all duration-500"
+                     :style="{ width: funnelWidth(stage.key) + '%', background: stage.color }">
+                  <span class="text-xs text-white font-medium">{{ stageCount(stage.key) }}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 近期跟进 -->
+        <div class="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
+          <h3 class="text-sm font-semibold text-gray-700 mb-4">近7天跟进</h3>
+          <div v-if="recentFollowups.length === 0" class="text-sm text-gray-400 text-center py-6">暂无跟进记录</div>
+          <div v-else class="space-y-3 overflow-y-auto max-h-52">
+            <div v-for="fu in recentFollowups" :key="fu.id"
+                 class="flex items-start gap-3 p-2 rounded-lg hover:bg-gray-50">
+              <div class="w-1.5 h-1.5 rounded-full mt-1.5 shrink-0" :class="followupTypeColor(fu.type)"></div>
+              <div class="flex-1 min-w-0">
+                <div class="text-sm font-medium truncate">{{ getCustomerName(fu.customerId) }}</div>
+                <div class="text-xs text-gray-400 truncate">{{ fu.content }}</div>
+              </div>
+              <div class="text-xs text-gray-400 shrink-0">{{ fu.date }}</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 待办任务 -->
+      <div class="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
+        <h3 class="text-sm font-semibold text-gray-700 mb-4">待办任务 <span class="text-red-500">({{ pendingTasks.length }})</span></h3>
+        <div v-if="pendingTasks.length === 0" class="text-sm text-gray-400 text-center py-4">暂无待办</div>
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
+          <div v-for="task in pendingTasks.slice(0,6)" :key="task.id"
+               class="flex items-center gap-3 p-3 rounded-lg border border-gray-100 hover:border-blue-200">
+            <input type="checkbox" class="accent-blue-600 w-4 h-4 cursor-pointer"
+                   @change="completeTask(task.id)" />
+            <div class="flex-1 min-w-0">
+              <div class="text-sm truncate">{{ task.title }}</div>
+              <div class="text-xs text-gray-400">{{ getCustomerName(task.customerId) }} · {{ task.dueDate }}</div>
+            </div>
+            <span class="text-xs px-2 py-0.5 rounded-full"
+                  :class="task.priority === 'high' ? 'bg-red-100 text-red-600' : task.priority === 'mid' ? 'bg-yellow-100 text-yellow-600' : 'bg-gray-100 text-gray-500'">
+              {{ task.priority === 'high' ? '紧急' : task.priority === 'mid' ? '重要' : '普通' }}
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== 客户管理 ===== -->
+    <div v-if="currentPage === 'customers'" class="p-6">
+      <!-- 搜索+筛选 -->
+      <div class="flex flex-wrap gap-3 mb-5">
+        <input v-model="customerSearch" placeholder="搜索公司名/联系人..." class="input-base w-52" />
+        <select v-model="customerStageFilter" class="input-base w-36">
+          <option value="">全部阶段</option>
+          <option v-for="s in stageList" :key="s.key" :value="s.key">{{ s.label }}</option>
+        </select>
+        <select v-model="customerIndustryFilter" class="input-base w-36">
+          <option value="">全部行业</option>
+          <option v-for="ind in industryList" :key="ind" :value="ind">{{ ind }}</option>
+        </select>
+      </div>
+
+      <!-- 客户列表 -->
+      <div class="space-y-3">
+        <div v-if="filteredCustomers.length === 0" class="text-center py-12 text-gray-400">
+          暂无客户，点击右上角「新增客户」开始
+        </div>
+        <div v-for="c in filteredCustomers" :key="c.id"
+             class="bg-white rounded-xl border border-gray-100 p-4 card-hover cursor-pointer"
+             @click="selectCustomer(c)">
+          <div class="flex items-start justify-between gap-4">
+            <div class="flex-1 min-w-0">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="font-semibold text-gray-800">{{ c.company }}</span>
+                <span class="stage-badge" :style="{ background: stageColor(c.stage) + '20', color: stageColor(c.stage) }">
+                  {{ stageName(c.stage) }}
+                </span>
+                <span class="text-xs bg-gray-100 text-gray-500 px-2 py-0.5 rounded-full">{{ c.industry }}</span>
+              </div>
+              <div class="text-sm text-gray-500 mt-1">
+                {{ c.contact }} · {{ c.phone }}
+                <span v-if="c.area" class="ml-3">意向面积：{{ c.area }}㎡</span>
+              </div>
+              <div v-if="c.note" class="text-xs text-gray-400 mt-1 truncate">{{ c.note }}</div>
+            </div>
+            <div class="text-right shrink-0">
+              <div class="text-xs text-gray-400">录入 {{ c.createdAt }}</div>
+              <div class="text-xs text-blue-500 mt-1">跟进 {{ customerFollowupCount(c.id) }} 次</div>
+              <div class="flex gap-1 mt-2 justify-end">
+                <button @click.stop="openModal('followup', c.id)" class="btn-ghost text-xs">+ 跟进</button>
+                <button @click.stop="editCustomer(c)" class="btn-ghost text-xs">编辑</button>
+                <button @click.stop="deleteCustomer(c.id)" class="btn-ghost text-xs text-red-400 hover:text-red-600">删除</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== 跟进记录 ===== -->
+    <div v-if="currentPage === 'followups'" class="p-6">
+      <div class="flex flex-wrap gap-3 mb-5">
+        <select v-model="followupCustomerFilter" class="input-base w-52">
+          <option value="">全部客户</option>
+          <option v-for="c in customers" :key="c.id" :value="c.id">{{ c.company }}</option>
+        </select>
+        <select v-model="followupTypeFilter" class="input-base w-36">
+          <option value="">全部方式</option>
+          <option v-for="t in followupTypes" :key="t" :value="t">{{ t }}</option>
+        </select>
+      </div>
+
+      <div class="space-y-3">
+        <div v-if="filteredFollowups.length === 0" class="text-center py-12 text-gray-400">暂无跟进记录</div>
+        <div v-for="fu in filteredFollowups" :key="fu.id"
+             class="bg-white rounded-xl border border-gray-100 p-4 card-hover">
+          <div class="flex items-start gap-4">
+            <div class="w-8 h-8 rounded-full flex items-center justify-center text-white text-sm shrink-0"
+                 :class="followupTypeColor(fu.type, true)">
+              {{ followupTypeIcon(fu.type) }}
+            </div>
+            <div class="flex-1 min-w-0">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="font-medium text-sm">{{ getCustomerName(fu.customerId) }}</span>
+                <span class="text-xs bg-gray-100 text-gray-500 px-2 py-0.5 rounded-full">{{ fu.type }}</span>
+                <span v-if="fu.nextAction" class="text-xs bg-blue-50 text-blue-600 px-2 py-0.5 rounded-full">
+                  下次：{{ fu.nextAction }}
+                </span>
+              </div>
+              <div class="text-sm text-gray-700 mt-1">{{ fu.content }}</div>
+              <div v-if="fu.result" class="text-xs text-green-600 mt-1">结果：{{ fu.result }}</div>
+            </div>
+            <div class="text-right shrink-0">
+              <div class="text-xs text-gray-400">{{ fu.date }}</div>
+              <button @click="deleteFollowup(fu.id)" class="btn-ghost text-xs text-red-400 mt-2">删除</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== 招商漏斗看板 ===== -->
+    <div v-if="currentPage === 'pipeline'" class="p-6">
+      <div class="flex gap-4 overflow-x-auto pb-4">
+        <div v-for="stage in stageList" :key="stage.key"
+             class="shrink-0 w-64 bg-white rounded-xl border border-gray-100 shadow-sm">
+          <div class="p-3 border-b border-gray-100 flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <div class="w-2.5 h-2.5 rounded-full" :style="{ background: stage.color }"></div>
+              <span class="text-sm font-semibold">{{ stage.label }}</span>
+            </div>
+            <span class="text-xs bg-gray-100 text-gray-500 px-2 py-0.5 rounded-full">{{ stageCount(stage.key) }}</span>
+          </div>
+          <div class="p-2 space-y-2 min-h-32 max-h-screen overflow-y-auto">
+            <div v-for="c in customersByStage(stage.key)" :key="c.id"
+                 class="p-3 rounded-lg bg-gray-50 hover:bg-blue-50 cursor-pointer transition-colors"
+                 @click="selectCustomer(c)">
+              <div class="font-medium text-sm truncate">{{ c.company }}</div>
+              <div class="text-xs text-gray-400 mt-0.5">{{ c.contact }}</div>
+              <div class="flex items-center justify-between mt-2">
+                <span class="text-xs text-gray-500">{{ c.area ? c.area+'㎡' : '面积待定' }}</span>
+                <span class="text-xs text-blue-500">{{ customerFollowupCount(c.id) }}次跟进</span>
+              </div>
+            </div>
+            <div v-if="stageCount(stage.key) === 0" class="text-center text-xs text-gray-300 py-6">暂无客户</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== 园区房源 ===== -->
+    <div v-if="currentPage === 'resources'" class="p-6">
+      <div class="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-4">
+        <div v-if="resources.length === 0" class="col-span-3 text-center py-12 text-gray-400">
+          暂无房源，点击右上角「新增房源」
+        </div>
+        <div v-for="r in resources" :key="r.id"
+             class="bg-white rounded-xl border border-gray-100 p-4 card-hover">
+          <div class="flex items-start justify-between">
+            <div>
+              <div class="font-semibold">{{ r.building }} · {{ r.unit }}</div>
+              <div class="text-sm text-gray-500 mt-0.5">{{ r.area }}㎡ · {{ r.floor }}层</div>
+            </div>
+            <span class="text-xs px-2 py-1 rounded-full font-medium"
+                  :class="r.status === '可招商' ? 'bg-green-100 text-green-600' : r.status === '洽谈中' ? 'bg-yellow-100 text-yellow-600' : 'bg-blue-100 text-blue-600'">
+              {{ r.status }}
+            </span>
+          </div>
+          <div class="mt-3 text-xs text-gray-400 space-y-1">
+            <div>用途：{{ r.usage }}</div>
+            <div v-if="r.price">单价：{{ r.price }} 元/㎡/月</div>
+            <div v-if="r.note">备注：{{ r.note }}</div>
+          </div>
+          <div class="mt-3 flex gap-2">
+            <button @click="editResource(r)" class="btn-ghost text-xs">编辑</button>
+            <button @click="deleteResource(r.id)" class="btn-ghost text-xs text-red-400">删除</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== 任务管理 ===== -->
+    <div v-if="currentPage === 'tasks'" class="p-6 space-y-4">
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <!-- 待完成 -->
+        <div>
+          <h3 class="text-sm font-semibold text-gray-600 mb-3">待完成 ({{ pendingTasks.length }})</h3>
+          <div class="space-y-2">
+            <div v-if="pendingTasks.length === 0" class="text-sm text-gray-400 text-center py-8">暂无待办</div>
+            <div v-for="task in pendingTasks" :key="task.id"
+                 class="bg-white rounded-xl border border-gray-100 p-3 card-hover">
+              <div class="flex items-start gap-3">
+                <input type="checkbox" class="accent-blue-600 w-4 h-4 mt-0.5 cursor-pointer"
+                       @change="completeTask(task.id)" />
+                <div class="flex-1 min-w-0">
+                  <div class="text-sm font-medium">{{ task.title }}</div>
+                  <div class="text-xs text-gray-400 mt-0.5">
+                    {{ getCustomerName(task.customerId) }}
+                    <span v-if="task.dueDate" class="ml-2 text-orange-500">截止 {{ task.dueDate }}</span>
+                  </div>
+                  <div v-if="task.desc" class="text-xs text-gray-500 mt-1">{{ task.desc }}</div>
+                </div>
+                <span class="text-xs px-1.5 py-0.5 rounded shrink-0"
+                      :class="task.priority === 'high' ? 'bg-red-100 text-red-600' : task.priority === 'mid' ? 'bg-yellow-100 text-yellow-600' : 'bg-gray-100 text-gray-500'">
+                  {{ task.priority === 'high' ? '紧急' : task.priority === 'mid' ? '重要' : '普通' }}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <!-- 已完成 -->
+        <div>
+          <h3 class="text-sm font-semibold text-gray-600 mb-3">已完成 ({{ doneTasks.length }})</h3>
+          <div class="space-y-2 opacity-60">
+            <div v-if="doneTasks.length === 0" class="text-sm text-gray-400 text-center py-8">暂无已完成任务</div>
+            <div v-for="task in doneTasks.slice(0,10)" :key="task.id"
+                 class="bg-white rounded-xl border border-gray-100 p-3">
+              <div class="flex items-start gap-3">
+                <input type="checkbox" checked class="accent-blue-600 w-4 h-4 mt-0.5" disabled />
+                <div class="flex-1 min-w-0">
+                  <div class="text-sm line-through text-gray-400">{{ task.title }}</div>
+                  <div class="text-xs text-gray-300">{{ getCustomerName(task.customerId) }}</div>
+                </div>
+                <button @click="deleteTask(task.id)" class="text-gray-300 hover:text-red-400 text-xs">删除</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== 客户详情侧边栏 ===== -->
+    <div v-if="selectedCustomer"
+         class="fixed inset-0 z-20 flex justify-end"
+         @click.self="selectedCustomer = null">
+      <div class="w-full max-w-lg bg-white shadow-2xl overflow-y-auto">
+        <div class="p-5 border-b border-gray-100 flex items-start justify-between">
+          <div>
+            <h2 class="text-lg font-bold">{{ selectedCustomer.company }}</h2>
+            <span class="stage-badge mt-1" :style="{ background: stageColor(selectedCustomer.stage) + '20', color: stageColor(selectedCustomer.stage) }">
+              {{ stageName(selectedCustomer.stage) }}
+            </span>
+          </div>
+          <button @click="selectedCustomer = null" class="text-gray-400 hover:text-gray-600 text-xl">✕</button>
+        </div>
+        <div class="p-5 space-y-5">
+          <!-- 基本信息 -->
+          <div class="grid grid-cols-2 gap-3 text-sm">
+            <div><span class="text-gray-400">联系人</span><div class="font-medium">{{ selectedCustomer.contact }}</div></div>
+            <div><span class="text-gray-400">电话</span><div class="font-medium">{{ selectedCustomer.phone }}</div></div>
+            <div><span class="text-gray-400">行业</span><div class="font-medium">{{ selectedCustomer.industry }}</div></div>
+            <div><span class="text-gray-400">意向面积</span><div class="font-medium">{{ selectedCustomer.area ? selectedCustomer.area + '㎡' : '待定' }}</div></div>
+            <div><span class="text-gray-400">企业规模</span><div class="font-medium">{{ selectedCustomer.size || '-' }}</div></div>
+            <div><span class="text-gray-400">来源渠道</span><div class="font-medium">{{ selectedCustomer.source || '-' }}</div></div>
+            <div class="col-span-2"><span class="text-gray-400">备注</span><div class="font-medium">{{ selectedCustomer.note || '-' }}</div></div>
+          </div>
+
+          <!-- 跟进历史 -->
+          <div>
+            <div class="flex items-center justify-between mb-3">
+              <h3 class="text-sm font-semibold">跟进记录</h3>
+              <button @click="openModal('followup', selectedCustomer.id)" class="btn-primary text-xs">+ 新增</button>
+            </div>
+            <div class="space-y-3">
+              <div v-if="customerFollowups(selectedCustomer.id).length === 0" class="text-sm text-gray-400 text-center py-4">暂无跟进</div>
+              <div v-for="fu in customerFollowups(selectedCustomer.id)" :key="fu.id"
+                   class="border-l-2 border-blue-200 pl-3 py-1">
+                <div class="flex items-center gap-2">
+                  <span class="text-xs font-medium text-blue-600">{{ fu.type }}</span>
+                  <span class="text-xs text-gray-400">{{ fu.date }}</span>
+                </div>
+                <div class="text-sm text-gray-700 mt-0.5">{{ fu.content }}</div>
+                <div v-if="fu.result" class="text-xs text-green-600 mt-0.5">{{ fu.result }}</div>
+                <div v-if="fu.nextAction" class="text-xs text-orange-500 mt-0.5">下次跟进：{{ fu.nextAction }}</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 修改阶段 -->
+          <div>
+            <h3 class="text-sm font-semibold mb-2">更新招商阶段</h3>
+            <div class="flex flex-wrap gap-2">
+              <button v-for="stage in stageList" :key="stage.key"
+                      @click="updateStage(selectedCustomer.id, stage.key)"
+                      class="text-xs px-3 py-1.5 rounded-lg border-2 transition-colors"
+                      :style="selectedCustomer.stage === stage.key ? { background: stage.color, color: '#fff', borderColor: stage.color } : { borderColor: stage.color + '40', color: stage.color }">
+                {{ stage.label }}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </main>
+</div>
+
+<!-- ===== 弹窗 ===== -->
+<div v-if="modal.show" class="fixed inset-0 z-30 bg-black/40 flex items-center justify-center p-4" @click.self="modal.show = false">
+  <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 space-y-4">
+
+    <!-- 新增/编辑客户 -->
+    <template v-if="modal.type === 'customer'">
+      <h2 class="text-base font-bold">{{ modal.editId ? '编辑客户' : '新增意向客户' }}</h2>
+      <div class="grid grid-cols-2 gap-3">
+        <div class="col-span-2">
+          <label class="text-xs text-gray-500">公司名称 *</label>
+          <input v-model="modal.data.company" class="input-base mt-1" placeholder="例：杭州XX科技有限公司" />
+        </div>
+        <div>
+          <label class="text-xs text-gray-500">联系人 *</label>
+          <input v-model="modal.data.contact" class="input-base mt-1" placeholder="姓名" />
+        </div>
+        <div>
+          <label class="text-xs text-gray-500">联系电话</label>
+          <input v-model="modal.data.phone" class="input-base mt-1" placeholder="手机号" />
+        </div>
+        <div>
+          <label class="text-xs text-gray-500">所属行业</label>
+          <select v-model="modal.data.industry" class="input-base mt-1">
+            <option value="">请选择</option>
+            <option v-for="ind in industryList" :key="ind" :value="ind">{{ ind }}</option>
+          </select>
+        </div>
+        <div>
+          <label class="text-xs text-gray-500">意向面积（㎡）</label>
+          <input v-model="modal.data.area" class="input-base mt-1" type="number" placeholder="例：500" />
+        </div>
+        <div>
+          <label class="text-xs text-gray-500">企业规模</label>
+          <select v-model="modal.data.size" class="input-base mt-1">
+            <option value="">请选择</option>
+            <option>10人以下</option><option>10-50人</option><option>50-200人</option><option>200人以上</option>
+          </select>
+        </div>
+        <div>
+          <label class="text-xs text-gray-500">来源渠道</label>
+          <select v-model="modal.data.source" class="input-base mt-1">
+            <option value="">请选择</option>
+            <option v-for="s in sourceList" :key="s" :value="s">{{ s }}</option>
+          </select>
+        </div>
+        <div>
+          <label class="text-xs text-gray-500">当前阶段</label>
+          <select v-model="modal.data.stage" class="input-base mt-1">
+            <option v-for="s in stageList" :key="s.key" :value="s.key">{{ s.label }}</option>
+          </select>
+        </div>
+        <div class="col-span-2">
+          <label class="text-xs text-gray-500">备注</label>
+          <textarea v-model="modal.data.note" class="input-base mt-1 h-16 resize-none" placeholder="客户需求、特殊说明等"></textarea>
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button @click="modal.show = false" class="btn-ghost">取消</button>
+        <button @click="saveCustomer" class="btn-primary">保存</button>
+      </div>
+    </template>
+
+    <!-- 新增跟进 -->
+    <template v-if="modal.type === 'followup'">
+      <h2 class="text-base font-bold">记录跟进</h2>
+      <div class="space-y-3">
+        <div>
+          <label class="text-xs text-gray-500">关联客户 *</label>
+          <select v-model="modal.data.customerId" class="input-base mt-1">
+            <option value="">请选择客户</option>
+            <option v-for="c in customers" :key="c.id" :value="c.id">{{ c.company }}</option>
+          </select>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="text-xs text-gray-500">跟进方式</label>
+            <select v-model="modal.data.type" class="input-base mt-1">
+              <option v-for="t in followupTypes" :key="t" :value="t">{{ t }}</option>
+            </select>
+          </div>
+          <div>
+            <label class="text-xs text-gray-500">跟进日期</label>
+            <input v-model="modal.data.date" type="date" class="input-base mt-1" />
+          </div>
+        </div>
+        <div>
+          <label class="text-xs text-gray-500">跟进内容 *</label>
+          <textarea v-model="modal.data.content" class="input-base mt-1 h-20 resize-none" placeholder="本次沟通的主要内容、客户反馈..."></textarea>
+        </div>
+        <div>
+          <label class="text-xs text-gray-500">跟进结果</label>
+          <input v-model="modal.data.result" class="input-base mt-1" placeholder="例：客户有意向，需要方案" />
+        </div>
+        <div>
+          <label class="text-xs text-gray-500">下次跟进计划</label>
+          <input v-model="modal.data.nextAction" class="input-base mt-1" placeholder="例：2025-06-01 带客户参观园区" />
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button @click="modal.show = false" class="btn-ghost">取消</button>
+        <button @click="saveFollowup" class="btn-primary">保存</button>
+      </div>
+    </template>
+
+    <!-- 新增房源 -->
+    <template v-if="modal.type === 'resource'">
+      <h2 class="text-base font-bold">{{ modal.editId ? '编辑房源' : '新增房源' }}</h2>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="text-xs text-gray-500">楼栋 *</label>
+          <input v-model="modal.data.building" class="input-base mt-1" placeholder="例：A栋" />
+        </div>
+        <div>
+          <label class="text-xs text-gray-500">房号/单元</label>
+          <input v-model="modal.data.unit" class="input-base mt-1" placeholder="例：301" />
+        </div>
+        <div>
+          <label class="text-xs text-gray-500">面积（㎡）*</label>
+          <input v-model="modal.data.area" type="number" class="input-base mt-1" />
+        </div>
+        <div>
+          <label class="text-xs text-gray-500">楼层</label>
+          <input v-model="modal.data.floor" class="input-base mt-1" placeholder="例：3" />
+        </div>
+        <div>
+          <label class="text-xs text-gray-500">用途</label>
+          <select v-model="modal.data.usage" class="input-base mt-1">
+            <option>研发办公</option><option>生产厂房</option><option>商业配套</option><option>仓储物流</option><option>综合用途</option>
+          </select>
+        </div>
+        <div>
+          <label class="text-xs text-gray-500">租金（元/㎡/月）</label>
+          <input v-model="modal.data.price" type="number" class="input-base mt-1" />
+        </div>
+        <div>
+          <label class="text-xs text-gray-500">状态</label>
+          <select v-model="modal.data.status" class="input-base mt-1">
+            <option>可招商</option><option>洽谈中</option><option>已租出</option>
+          </select>
+        </div>
+        <div>
+          <label class="text-xs text-gray-500">备注</label>
+          <input v-model="modal.data.note" class="input-base mt-1" placeholder="特殊条件等" />
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button @click="modal.show = false" class="btn-ghost">取消</button>
+        <button @click="saveResource" class="btn-primary">保存</button>
+      </div>
+    </template>
+
+    <!-- 新增任务 -->
+    <template v-if="modal.type === 'task'">
+      <h2 class="text-base font-bold">新建任务</h2>
+      <div class="space-y-3">
+        <div>
+          <label class="text-xs text-gray-500">任务标题 *</label>
+          <input v-model="modal.data.title" class="input-base mt-1" placeholder="例：约客户参观园区" />
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="text-xs text-gray-500">关联客户</label>
+            <select v-model="modal.data.customerId" class="input-base mt-1">
+              <option value="">无</option>
+              <option v-for="c in customers" :key="c.id" :value="c.id">{{ c.company }}</option>
+            </select>
+          </div>
+          <div>
+            <label class="text-xs text-gray-500">截止日期</label>
+            <input v-model="modal.data.dueDate" type="date" class="input-base mt-1" />
+          </div>
+        </div>
+        <div>
+          <label class="text-xs text-gray-500">优先级</label>
+          <select v-model="modal.data.priority" class="input-base mt-1">
+            <option value="high">紧急</option>
+            <option value="mid">重要</option>
+            <option value="low">普通</option>
+          </select>
+        </div>
+        <div>
+          <label class="text-xs text-gray-500">任务说明</label>
+          <textarea v-model="modal.data.desc" class="input-base mt-1 h-16 resize-none" placeholder="补充说明..."></textarea>
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button @click="modal.show = false" class="btn-ghost">取消</button>
+        <button @click="saveTask" class="btn-primary">保存</button>
+      </div>
+    </template>
+
+  </div>
+</div>
+
+<script>
+const { createApp, ref, computed, reactive, watch, onMounted } = Vue;
+
+createApp({
+  setup() {
+    const today = new Date().toLocaleDateString('zh-CN');
+
+    const navItems = [
+      { key: 'dashboard', icon: '📊', label: '工作台' },
+      { key: 'customers', icon: '🏢', label: '客户管理' },
+      { key: 'pipeline', icon: '🎯', label: '招商漏斗' },
+      { key: 'followups', icon: '📋', label: '跟进记录' },
+      { key: 'resources', icon: '🏗️', label: '园区房源' },
+      { key: 'tasks', icon: '✅', label: '任务管理' },
+    ];
+
+    const stageList = [
+      { key: 'prospect',   label: '意向线索', color: '#94a3b8' },
+      { key: 'contact',    label: '初次接触', color: '#3b82f6' },
+      { key: 'survey',     label: '需求调研', color: '#8b5cf6' },
+      { key: 'proposal',   label: '方案报价', color: '#f59e0b' },
+      { key: 'negotiate',  label: '谈判洽谈', color: '#ef4444' },
+      { key: 'signed',     label: '签约入驻', color: '#10b981' },
+    ];
+
+    const industryList = [
+      '数字经济','智能制造','生物医药','新能源','新材料',
+      '电子信息','软件服务','人工智能','跨境电商','金融科技',
+      '大健康','现代农业','文化创意','其他'
+    ];
+
+    const sourceList = ['中介推荐','政府对接','主动拜访','展会招商','网络推广','老客户转介绍','园区官网','其他'];
+    const followupTypes = ['电话','微信','拜访','邮件','视频会议','参观园区','其他'];
+
+    const currentPage = ref('dashboard');
+    const selectedCustomer = ref(null);
+
+    // --- 数据 ---
+    const customers  = ref(JSON.parse(localStorage.getItem('crm_customers')  || '[]'));
+    const followups  = ref(JSON.parse(localStorage.getItem('crm_followups')  || '[]'));
+    const resources  = ref(JSON.parse(localStorage.getItem('crm_resources')  || '[]'));
+    const tasks      = ref(JSON.parse(localStorage.getItem('crm_tasks')      || '[]'));
+
+    const save = () => {
+      localStorage.setItem('crm_customers', JSON.stringify(customers.value));
+      localStorage.setItem('crm_followups', JSON.stringify(followups.value));
+      localStorage.setItem('crm_resources', JSON.stringify(resources.value));
+      localStorage.setItem('crm_tasks',     JSON.stringify(tasks.value));
+    };
+
+    watch([customers, followups, resources, tasks], save, { deep: true });
+
+    // --- Modal ---
+    const modal = reactive({ show: false, type: '', editId: null, data: {} });
+
+    const openModal = (type, preId = null) => {
+      modal.type = type;
+      modal.editId = null;
+      if (type === 'customer') {
+        modal.data = { company:'', contact:'', phone:'', industry:'', area:'', size:'', source:'', stage:'prospect', note:'' };
+      } else if (type === 'followup') {
+        modal.data = { customerId: preId || '', type:'电话', date: new Date().toISOString().slice(0,10), content:'', result:'', nextAction:'' };
+      } else if (type === 'resource') {
+        modal.data = { building:'', unit:'', area:'', floor:'', usage:'研发办公', price:'', status:'可招商', note:'' };
+      } else if (type === 'task') {
+        modal.data = { title:'', customerId:'', dueDate:'', priority:'mid', desc:'' };
+      }
+      modal.show = true;
+    };
+
+    const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,6);
+
+    // --- 客户 CRUD ---
+    const saveCustomer = () => {
+      if (!modal.data.company || !modal.data.contact) return alert('请填写公司名称和联系人');
+      if (modal.editId) {
+        const i = customers.value.findIndex(c => c.id === modal.editId);
+        if (i > -1) customers.value[i] = { ...customers.value[i], ...modal.data };
+        if (selectedCustomer.value?.id === modal.editId)
+          selectedCustomer.value = customers.value[i];
+      } else {
+        customers.value.unshift({ ...modal.data, id: uid(), createdAt: today });
+      }
+      modal.show = false;
+    };
+
+    const editCustomer = (c) => {
+      modal.type = 'customer'; modal.editId = c.id;
+      modal.data = { ...c }; modal.show = true;
+    };
+
+    const deleteCustomer = (id) => {
+      if (!confirm('确认删除该客户及其跟进记录？')) return;
+      customers.value = customers.value.filter(c => c.id !== id);
+      followups.value = followups.value.filter(f => f.customerId !== id);
+      if (selectedCustomer.value?.id === id) selectedCustomer.value = null;
+    };
+
+    // --- 跟进 CRUD ---
+    const saveFollowup = () => {
+      if (!modal.data.customerId || !modal.data.content) return alert('请选择客户并填写内容');
+      followups.value.unshift({ ...modal.data, id: uid() });
+      modal.show = false;
+    };
+
+    const deleteFollowup = (id) => {
+      if (!confirm('确认删除？')) return;
+      followups.value = followups.value.filter(f => f.id !== id);
+    };
+
+    // --- 房源 CRUD ---
+    const saveResource = () => {
+      if (!modal.data.building || !modal.data.area) return alert('请填写楼栋和面积');
+      if (modal.editId) {
+        const i = resources.value.findIndex(r => r.id === modal.editId);
+        if (i > -1) resources.value[i] = { ...resources.value[i], ...modal.data };
+      } else {
+        resources.value.push({ ...modal.data, id: uid() });
+      }
+      modal.show = false;
+    };
+
+    const editResource = (r) => {
+      modal.type = 'resource'; modal.editId = r.id;
+      modal.data = { ...r }; modal.show = true;
+    };
+
+    const deleteResource = (id) => {
+      if (!confirm('确认删除？')) return;
+      resources.value = resources.value.filter(r => r.id !== id);
+    };
+
+    // --- 任务 CRUD ---
+    const saveTask = () => {
+      if (!modal.data.title) return alert('请填写任务标题');
+      tasks.value.unshift({ ...modal.data, id: uid(), done: false, createdAt: today });
+      modal.show = false;
+    };
+
+    const completeTask = (id) => {
+      const t = tasks.value.find(t => t.id === id);
+      if (t) t.done = true;
+    };
+
+    const deleteTask = (id) => {
+      tasks.value = tasks.value.filter(t => t.id !== id);
+    };
+
+    // --- 客户筛选 ---
+    const customerSearch = ref('');
+    const customerStageFilter = ref('');
+    const customerIndustryFilter = ref('');
+
+    const filteredCustomers = computed(() => customers.value.filter(c => {
+      const q = customerSearch.value.toLowerCase();
+      const matchQ = !q || c.company.toLowerCase().includes(q) || c.contact.toLowerCase().includes(q);
+      const matchS = !customerStageFilter.value || c.stage === customerStageFilter.value;
+      const matchI = !customerIndustryFilter.value || c.industry === customerIndustryFilter.value;
+      return matchQ && matchS && matchI;
+    }));
+
+    // --- 跟进筛选 ---
+    const followupCustomerFilter = ref('');
+    const followupTypeFilter = ref('');
+
+    const filteredFollowups = computed(() => followups.value.filter(f => {
+      const matchC = !followupCustomerFilter.value || f.customerId === followupCustomerFilter.value;
+      const matchT = !followupTypeFilter.value || f.type === followupTypeFilter.value;
+      return matchC && matchT;
+    }));
+
+    // --- 辅助 ---
+    const getCustomerName = (id) => customers.value.find(c => c.id === id)?.company || '未知客户';
+    const stageColor  = (key) => stageList.find(s => s.key === key)?.color || '#94a3b8';
+    const stageName   = (key) => stageList.find(s => s.key === key)?.label || '-';
+    const stageCount  = (key) => customers.value.filter(c => c.stage === key).length;
+    const funnelWidth = (key) => {
+      const max = Math.max(...stageList.map(s => stageCount(s.key)), 1);
+      return Math.max((stageCount(key) / max) * 100, 5);
+    };
+    const customersByStage = (key) => customers.value.filter(c => c.stage === key);
+    const customerFollowupCount = (id) => followups.value.filter(f => f.customerId === id).length;
+    const customerFollowups = (id) => followups.value.filter(f => f.customerId === id);
+    const selectCustomer = (c) => { selectedCustomer.value = c; };
+    const updateStage = (id, stage) => {
+      const c = customers.value.find(c => c.id === id);
+      if (c) { c.stage = stage; selectedCustomer.value = { ...c }; }
+    };
+
+    const recentFollowups = computed(() => {
+      const cutoff = new Date(); cutoff.setDate(cutoff.getDate() - 7);
+      return followups.value.filter(f => new Date(f.date) >= cutoff).slice(0, 8);
+    });
+
+    const pendingTasks = computed(() => tasks.value.filter(t => !t.done));
+    const doneTasks    = computed(() => tasks.value.filter(t => t.done));
+
+    const followupTypeColor = (type, bg = false) => {
+      const map = { '电话':'bg-blue-500', '微信':'bg-green-500', '拜访':'bg-purple-500', '邮件':'bg-yellow-500', '视频会议':'bg-indigo-500', '参观园区':'bg-pink-500', '其他':'bg-gray-400' };
+      const dot = { '电话':'bg-blue-400', '微信':'bg-green-400', '拜访':'bg-purple-400', '邮件':'bg-yellow-400', '视频会议':'bg-indigo-400', '参观园区':'bg-pink-400', '其他':'bg-gray-300' };
+      return bg ? (map[type] || 'bg-gray-400') : (dot[type] || 'bg-gray-300');
+    };
+
+    const followupTypeIcon = (type) => {
+      const m = { '电话':'📞', '微信':'💬', '拜访':'🤝', '邮件':'📧', '视频会议':'📹', '参观园区':'🏢', '其他':'📌' };
+      return m[type] || '📌';
+    };
+
+    const dashboardStats = computed(() => [
+      { label: '意向客户总数', value: customers.value.length, color: 'text-blue-600', sub: `本月新增 ${customers.value.filter(c => c.createdAt === today).length} 家` },
+      { label: '谈判中客户', value: customers.value.filter(c => ['proposal','negotiate'].includes(c.stage)).length, color: 'text-orange-500', sub: '方案报价+谈判洽谈' },
+      { label: '已签约入驻', value: customers.value.filter(c => c.stage === 'signed').length, color: 'text-green-600', sub: '招商成功' },
+      { label: '待办任务', value: pendingTasks.value.length, color: 'text-red-500', sub: `紧急 ${pendingTasks.value.filter(t => t.priority === 'high').length} 项` },
+    ]);
+
+    // 注入示例数据（首次使用）
+    if (customers.value.length === 0) {
+      const demo = [
+        { id: uid(), company: '杭州绿能科技有限公司', contact: '李总', phone: '13800138001', industry: '新能源', area: 800, size: '50-200人', source: '政府对接', stage: 'negotiate', note: '对A栋3楼感兴趣', createdAt: today },
+        { id: uid(), company: '浙江智芯半导体股份', contact: '王工', phone: '13900139002', industry: '电子信息', area: 1200, size: '200人以上', source: '展会招商', stage: 'proposal', note: '需要独立门牌', createdAt: today },
+        { id: uid(), company: '鲲鹏人工智能研究院', contact: '张博士', phone: '13700137003', industry: '人工智能', area: 500, size: '10-50人', source: '网络推广', stage: 'survey', note: '创业团队，价格敏感', createdAt: today },
+        { id: uid(), company: '东方医疗器械集团', contact: '陈总监', phone: '13600136004', industry: '生物医药', area: 2000, size: '200人以上', source: '中介推荐', stage: 'signed', note: '已签5年合同', createdAt: today },
+      ];
+      customers.value = demo;
+      followups.value = [
+        { id: uid(), customerId: demo[0].id, type: '拜访', date: new Date().toISOString().slice(0,10), content: '带李总参观A栋，对层高满意，关注停车位数量', result: '有强烈意向', nextAction: '下周发送正式报价方案' },
+        { id: uid(), customerId: demo[1].id, type: '电话', date: new Date().toISOString().slice(0,10), content: '确认方案细节，王工提出希望分期付款', result: '等待回复', nextAction: '3天内跟进' },
+        { id: uid(), customerId: demo[2].id, type: '微信', date: new Date().toISOString().slice(0,10), content: '发送了园区介绍材料，张博士表示需要内部讨论', result: '待定', nextAction: '一周后电话确认' },
+      ];
+      tasks.value = [
+        { id: uid(), title: '跟进绿能科技报价方案', customerId: demo[0].id, dueDate: new Date(Date.now()+2*86400000).toISOString().slice(0,10), priority: 'high', desc: '需在本周五前发出正式报价', done: false, createdAt: today },
+        { id: uid(), title: '安排智芯半导体现场勘察', customerId: demo[1].id, dueDate: new Date(Date.now()+5*86400000).toISOString().slice(0,10), priority: 'mid', desc: '', done: false, createdAt: today },
+        { id: uid(), title: '整理园区可招商房源清单', customerId: '', dueDate: new Date(Date.now()+7*86400000).toISOString().slice(0,10), priority: 'low', desc: '', done: false, createdAt: today },
+      ];
+      resources.value = [
+        { id: uid(), building: 'A栋', unit: '301-302', area: 850, floor: 3, usage: '研发办公', price: 45, status: '洽谈中', note: '挑高5.4米' },
+        { id: uid(), building: 'A栋', unit: '501', area: 420, floor: 5, usage: '研发办公', price: 48, status: '可招商', note: '' },
+        { id: uid(), building: 'B栋', unit: '厂房01', area: 2200, floor: 1, usage: '生产厂房', price: 28, status: '可招商', note: '重型设备承载≥5吨' },
+        { id: uid(), building: 'C栋', unit: '负一层', area: 600, floor: -1, usage: '仓储物流', price: 18, status: '可招商', note: '带卸货月台' },
+      ];
+    }
+
+    return {
+      today, navItems, stageList, industryList, sourceList, followupTypes,
+      currentPage, selectedCustomer, customers, followups, resources, tasks,
+      modal, openModal,
+      saveCustomer, editCustomer, deleteCustomer,
+      saveFollowup, deleteFollowup,
+      saveResource, editResource, deleteResource,
+      saveTask, completeTask, deleteTask,
+      customerSearch, customerStageFilter, customerIndustryFilter,
+      followupCustomerFilter, followupTypeFilter,
+      filteredCustomers, filteredFollowups,
+      getCustomerName, stageColor, stageName, stageCount, funnelWidth,
+      customersByStage, customerFollowupCount, customerFollowups,
+      selectCustomer, updateStage,
+      recentFollowups, pendingTasks, doneTasks,
+      followupTypeColor, followupTypeIcon, dashboardStats,
+    };
+  }
+}).mount('#app');
+</script>
+</body>
+</html>
